@@ -15,7 +15,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/icon-180.png">
-  <link rel="stylesheet" href="css/style.css?v=7">
+  <link rel="stylesheet" href="css/style.css?v=8">
 </head>
 <body>
   <p id="loading" class="loading">読み込み中…</p>
@@ -308,16 +308,39 @@
       </div>
     </section>
 
+    <!-- 売上（カルテの金額から毎回計算） -->
+    <section id="tab-sales" class="page" hidden>
+      <h1>売上</h1>
+      <div class="month-nav">
+        <button class="btn" id="salesPrev">‹ 前の月</button>
+        <b id="salesMonth"></b>
+        <button class="btn" id="salesNext">次の月 ›</button>
+      </div>
+      <div class="card sales-total">
+        <div id="salesLabel" class="muted"></div>
+        <div id="salesTotal" class="num"></div>
+        <div id="salesCount" class="muted small"></div>
+      </div>
+      <div class="card">
+        <table id="salesTable" class="sales-table">
+          <thead><tr><th>日付</th><th>コース</th><th>金額</th><th>累計</th></tr></thead>
+          <tbody id="salesRows"></tbody>
+        </table>
+        <p id="salesEmpty" class="muted center" hidden>この月のカルテはまだありません</p>
+      </div>
+    </section>
+
     <nav class="tabbar">
       <button data-tab="resv" class="active">📅<span>予約</span></button>
       <button data-tab="clients">👥<span>お客さん</span></button>
       <button data-tab="points">📍<span>経穴</span></button>
+      <button data-tab="sales">💰<span>売上</span></button>
       <button data-tab="settings">⚙️<span>設定</span></button>
     </nav>
   </main>
 
   <div id="toast" class="toast" hidden><span id="toastText"></span></div>
 
-  <script type="module" src="js/app.js?v=7"></script>
+  <script type="module" src="js/app.js?v=8"></script>
 </body>
 </html>

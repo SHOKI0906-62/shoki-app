@@ -11,6 +11,7 @@ import {
 import { eventTitle, toIso, isConfigured, callCalendar, makeSecret } from './calendar.js';
 import { POINTS, MERIDIANS, pointByCode } from './points.js';
 import { locationOf, specialOf } from './locations.js';
+import { monthSales, shiftMonth, parseYen } from './sales.js';
 import { REFERRAL_TYPES, INITIALS } from './defaults.js';
 
 const $ = (id) => document.getElementById(id);
@@ -29,6 +30,7 @@ const state = {
   vf: {},              // カルテ入力中の値
   visitId: null,       // 詳細を見ている来院記録
   visitFrom: 'detail', // カルテ入力を開いた画面（もどる先）
+  salesMonth: null,    // 売上の画面で見ている月（'YYYY-MM'）
   view: 'resv',        // いま表示している画面
   day: null,           // 予約一覧で見ている日
   rf: {},              // 予約フォームで選んだ値
@@ -52,11 +54,11 @@ const refLabel = (v) => REFERRAL_TYPES.find((r) => r.value === v)?.label || '';
 const norm = (s) => String(s || '').normalize('NFKC').toLowerCase()
   .replace(/[ァ-ヶ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x60)).replace(/\s+/g, '');
 
-function toast(text) {
+function toast(text, ms = 2500) {
   $('toastText').textContent = text;
   $('toast').hidden = false;
   clearTimeout(toast.t);
-  toast.t = setTimeout(() => ($('toast').hidden = true), 2500);
+  toast.t = setTimeout(() => ($('toast').hidden = true), ms);
 }
 
 // ---------- 起動・ログイン ----------
@@ -92,6 +94,7 @@ initStore(async (user) => {
   }));
   state.unwatch.push(watchVisits((list) => {
     state.visits = list;
+    if (state.view === 'sales') renderSales();
     if (state.view === 'detail') renderDetail();
     if (state.view === 'visitdetail') renderVisitDetail();
     if (state.view === 'resvdetail') renderResvDetail();
@@ -147,7 +150,7 @@ $('loginForm').addEventListener('submit', async (e) => {
 const VIEWS = {
   resv: ['tab-resv', 'resv'], resvform: ['view-resvform', 'resv'], resvdetail: ['view-resvdetail', 'resv'],
   clients: ['tab-clients', 'clients'], detail: ['view-detail', 'clients'], form: ['view-form', 'clients'],
-  settings: ['tab-settings', 'settings'],
+  sales: ['tab-sales', 'sales'], settings: ['tab-settings', 'settings'],
   points: ['tab-points', 'points'], point: ['view-point', 'points'], pagecodes: ['view-pagecodes', 'points'],
   visitform: ['view-visitform', 'clients'], visitdetail: ['view-visitdetail', 'clients'],
 };
@@ -159,6 +162,7 @@ function show(view) {
 }
 document.querySelectorAll('.tabbar button').forEach((b) => b.addEventListener('click', () => {
   state.fromResv = false;
+  if (b.dataset.tab === 'sales') { state.salesMonth = today().slice(0, 7); renderSales(); }
   show(b.dataset.tab);
 }));
 document.querySelectorAll('[data-back]').forEach((b) => b.addEventListener('click', () => {
@@ -787,6 +791,8 @@ $('vfMeridians').addEventListener('click', (e) => {
   $('vfPointSearch').value = '';
   renderVisitForm();
 });
+// 打った金額を覚えておく（あとで主訴などを押しても元の金額に戻らないように）
+$('vfAmount').addEventListener('input', (e) => { state.vf.amount = e.target.value; });
 $('vfPay').addEventListener('click', (e) => {
   const b = e.target.closest('[data-pay]');
   if (!b) return;
@@ -855,7 +861,9 @@ $('vfSave').addEventListener('click', async () => {
   if (!c) { toast('お客さんが見つかりません'); return; }
   const date = $('vfDate').value || today();
   const free = vf.payment === '無料招待';
-  const amount = free ? 0 : Math.max(0, parseInt(String($('vfAmount').value).normalize('NFKC'), 10) || 0);
+  const amount = free ? 0 : parseYen($('vfAmount').value);
+  // 読めない金額を0円や11円として保存してしまわないように、ここで止める
+  if (amount === null) { toast('金額を数字で入れてください（例：11000）'); $('vfAmount').focus(); return; }
   $('vfSave').disabled = true;
   try {
     const newIds = [];
@@ -875,12 +883,38 @@ $('vfSave').addEventListener('click', async () => {
     if (vf.reservationId) await updateReservation(vf.reservationId, { status: 'done' });
     if (!c.firstVisit || c.firstVisit > date) await updateClient(c.id, { firstVisit: date });
     state.currentId = c.id;
-    toast('カルテを保存しました');
+    // お客さんに見えることがあるので、今月の合計は出さない（合計は売上の画面だけ）
+    if (vf.id) toast('カルテを保存しました');
+    else toast(`＋${yen(amount)}${free ? '（無料招待）' : ''}`, 5000);
     openVisitDetail(id);
   } finally {
     $('vfSave').disabled = false;
   }
 });
+
+// ---------- 売上 ----------
+function renderSales() {
+  const month = state.salesMonth;
+  const now = today().slice(0, 7);
+  const [y, m] = month.split('-').map(Number);
+  const { rows, total } = monthSales(state.visits, month);
+  $('salesMonth').textContent = `${y}年${m}月`;
+  $('salesLabel').textContent = month === now ? '今月の売上' : `${m}月の売上`;
+  $('salesTotal').textContent = yen(total);
+  $('salesCount').textContent = `${rows.length}件`;
+  // まだ来ていない月へは進めない（先の日付のカルテがあるときだけ進める）
+  $('salesNext').disabled = month >= now && !state.visits.some((v) => String(v.date || '').slice(0, 7) > month);
+  $('salesTable').hidden = !rows.length;
+  $('salesEmpty').hidden = rows.length > 0;
+  $('salesRows').innerHTML = rows.map((r) => {
+    const [ry, rm, rd] = r.date.split('-').map(Number);
+    const w = '日月火水木金土'[new Date(ry, rm - 1, rd).getDay()];
+    return `<tr><td>${rm}/${rd}(${w})</td><td>${esc(r.course)}分</td>
+      <td>${esc(yen(r.amount))}${r.free ? '<small>無料招待</small>' : ''}</td><td>${esc(yen(r.total))}</td></tr>`;
+  }).join('');
+}
+$('salesPrev').addEventListener('click', () => { state.salesMonth = shiftMonth(state.salesMonth, -1); renderSales(); });
+$('salesNext').addEventListener('click', () => { state.salesMonth = shiftMonth(state.salesMonth, 1); renderSales(); });
 
 // ----- 来院記録の詳細 -----
 function openVisitDetail(id) {
